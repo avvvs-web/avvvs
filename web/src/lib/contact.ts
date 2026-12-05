@@ -6,7 +6,7 @@ export const CONTACT = {
   address: ['Arya Vaidya Vilasini Vaidya Sala', 'Corporate Office, Kaloor Central', 'Annie Hall Road, Chalappuram PO', 'Kozhikode 673002, Kerala, India'],
   city: 'Kozhikode, Kerala, India',
   shop: 'https://shop.avvvs.com/',
-  gloveda: 'https://glovedaherbals.com/',
+  gloveda: 'https://gloveda.co/',
   clinic: 'https://clinic.avvvs.com/',
   social: [
     { label: 'Facebook', href: 'https://www.facebook.com/aryavaidyavilasini' },

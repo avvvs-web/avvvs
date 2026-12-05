@@ -81,10 +81,10 @@ export function Ecosystem() {
         </li>
         <li className="dest" data-dest="2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <a href="https://glovedaherbals.com/" rel="noopener" className="dest-logo-link" tabIndex={-1} aria-hidden="true"><img src="/brand/gloveda.webp" width={224} height={56} className="dest-logo" alt="" loading="lazy" decoding="async" /></a>
+          <a href="https://gloveda.co/" rel="noopener" className="dest-logo-link" tabIndex={-1} aria-hidden="true"><img src="/brand/gloveda.webp" width={224} height={56} className="dest-logo" alt="" loading="lazy" decoding="async" /></a>
           <h3>Gloveda Herbals</h3>
           <p>Our Ayurvedic skincare and haircare range, rooted in nature and generations of wisdom.</p>
-          <a href="https://glovedaherbals.com/" rel="noopener">See the Gloveda range</a>
+          <a href="https://gloveda.co/" rel="noopener">See the Gloveda range</a>
           <a href="#enquire" data-topic="herbals">Partner with Gloveda Herbals</a>
         </li>
         <li className="dest" data-dest="3">
@@ -97,9 +97,10 @@ export function Ecosystem() {
         </li>
         <li className="dest" data-dest="4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <a href="#enquire" data-topic="revive" className="dest-logo-link" tabIndex={-1} aria-hidden="true"><img src="/brand/gloveda-revive.webp" width={118} height={76} className="dest-logo dest-logo-tall" alt="" loading="lazy" decoding="async" /></a>
+          <a href="https://revive.gloveda.co/" rel="noopener" className="dest-logo-link" tabIndex={-1} aria-hidden="true"><img src="/brand/gloveda-revive.webp" width={118} height={76} className="dest-logo dest-logo-tall" alt="" loading="lazy" decoding="async" /></a>
           <h3>Gloveda Revive</h3>
           <p>A chain of Ayur-Medi cosmetic clinics combining traditional Ayurvedic care with modern skin and hair treatments, operating as standalone clinics or within established premium Ayurvedic hospitals and treatment centres.</p>
+          <a href="https://revive.gloveda.co/" rel="noopener">Visit Gloveda Revive</a>
           <a href="#enquire" data-topic="revive">Partner with Gloveda Revive</a>
         </li>
       </ul>

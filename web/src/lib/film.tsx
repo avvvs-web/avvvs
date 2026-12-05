@@ -27,7 +27,6 @@ export interface Clip {
   weight: number;
   playShare?: number;
   frames: string; // its folder of frames in public/media/film/v3/<set>/ (see film/encode_frames.sh)
-  still?: number; // the frame shown when the film is laid out as a column (reduced motion); the first if not given
   alt: string; // what the clip shows, for screen readers and image search
   light?: boolean;
   heritage?: boolean; // the 1921 type plays over this clip
@@ -106,7 +105,7 @@ export const CLIPS: Clip[] = [
     // the factory, as five oil paintings made from the client's photographs; each is brushed on over
     // the one before, starting from the stream of oil and ending on the map (film/factory/paint.html)
     id: 'factory', alt: 'Oil paintings of the AVVVS factory, each brushed on over the last: a quality checker with a folder at a steel vessel, a capsule-filling plate, a worker at the blister-packing machine, tubes on the tube-filling machine, and a lab technician holding up a flask. The last gives way to a world map.',
-    chapter: 'The standard', weight: 4.6, frames: 'painted', still: 60,
+    chapter: 'The standard', weight: 4.6, frames: 'painted',
     cards: [
       { in: 0.22, out: 0.8, content: (<><h2>Tradition meets modern standards</h2><p>At our GMP-certified manufacturing facility in Kozhikode, capsule, blister-packaging, ointment and cosmetic production lines operate alongside traditional manufacturing units, supported by stringent quality-control measures.</p></>) },
     ],

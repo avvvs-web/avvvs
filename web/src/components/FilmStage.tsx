@@ -57,7 +57,7 @@ const FIRST_FRAMES_MOBILE = 10; // on mobile before first scroll, keep prefetch 
  * seeks stall on Android and in Safari, and browsers cap how many videos may decode at once.
  * Frames download nearest the playhead first and coarse before fine, so a jump always has
  * something close to show; only the few around the playhead are held decoded.
- * With reduced motion the film becomes a column of stills with their cards.
+ * It plays on every device; with reduced motion its cards fade in place rather than rise.
  */
 export function FilmStage() {
   const root = useRef<HTMLElement>(null);
@@ -68,10 +68,10 @@ export function FilmStage() {
     if (years) years.textContent = String(yearsSinceFounding());
     const layers = gsap.utils.toArray<HTMLElement>('.film-layer', el);
 
-    if (prefersReducedMotion()) {
-      el.querySelectorAll<HTMLImageElement>('.film-media img[data-src]').forEach((img) => { img.src = img.dataset.src!; });
-      return;
-    }
+    // The film plays on scroll on every device. Asking for less motion (which many phones, laptops
+    // and in-app browsers report by default) only makes it gentler: cards fade in place instead of
+    // rising, since the picture itself only ever moves as far as the visitor scrolls it.
+    const gentle = prefersReducedMotion();
 
     const canvas = el.querySelector<HTMLCanvasElement>('.film-canvas')!;
     const poster = el.querySelector<HTMLImageElement>('.film-poster');
@@ -399,10 +399,10 @@ export function FilmStage() {
         const b = o + parseFloat(card.dataset.out ?? '1') * w;
         if (a > o || i > 0) {
           gsap.set(card, { autoAlpha: 0 });
-          tl.fromTo(card, { autoAlpha: 0, y: 28 }, { autoAlpha: 1, y: 0, duration: CARD_FADE, ease: 'power2.out' }, Math.max(0, a));
+          tl.fromTo(card, { autoAlpha: 0, y: gentle ? 0 : 28 }, { autoAlpha: 1, y: 0, duration: CARD_FADE, ease: 'power2.out' }, Math.max(0, a));
         }
         if (!CLIPS[i].cards?.[Array.from(layer.querySelectorAll('.card')).indexOf(card)]?.hold) {
-          tl.to(card, { autoAlpha: 0, y: -18, duration: CARD_FADE, ease: 'power2.in' }, b - CARD_FADE);
+          tl.to(card, { autoAlpha: 0, y: gentle ? 0 : -18, duration: CARD_FADE, ease: 'power2.in' }, b - CARD_FADE);
         }
       });
 
@@ -414,7 +414,7 @@ export function FilmStage() {
         const panel = layer.querySelector('.heritage');
         gsap.set(panel, { autoAlpha: 0 });
         tl.fromTo(panel, { autoAlpha: 0 }, { autoAlpha: 1, duration: CARD_FADE }, o);
-        gsap.set(lines, { autoAlpha: 0, y: 24 });
+        gsap.set(lines, { autoAlpha: 0, y: gentle ? 0 : 24 });
         lines.forEach((li, k) => tl.to(li, { autoAlpha: 1, y: 0, duration: step * 0.8, ease: 'power2.out' }, o + 0.1 + k * step));
         const count = { n: 0 };
         tl.to(count, {
@@ -508,11 +508,6 @@ function skipFilm() {
 function Layer({ clip }: { clip: Clip }) {
   return (
     <div className={`film-layer${clip.light ? ' film-layer-light' : ''}`} id={chapterId(clip)} data-clip={clip.id}>
-      {/* the clip's still: only shown (and only loaded) when the film is laid out as a column, for reduced motion */}
-      <div className="film-media">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img data-src={frameUrl('d', clip.frames, clip.still ?? 0)} width={1280} height={720} alt={clip.alt} loading="lazy" decoding="async" />
-      </div>
       <div className="film-cards">
         {clip.cards?.map((c, k) => (
           <div key={k} className={['card', c.variant === 'hero' && 'card-hero', c.variant === 'center' && 'card-center', c.variant === 'right' && 'card-right'].filter(Boolean).join(' ')}
