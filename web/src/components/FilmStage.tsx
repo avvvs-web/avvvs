@@ -7,6 +7,8 @@ import { CLIPS, FOUNDED, type Clip } from '@/lib/film';
 import { whenReady } from '@/lib/ready';
 import { scrollPageTo } from '@/lib/scroll';
 import FRAME_COUNTS from '@/lib/film-frames.json';
+import PACK_DIRS from '@/lib/film-packs.json';
+import { createSource, type FromSource, type ToSource } from '@/lib/film-source';
 
 const FADE = 0.12;       // screen-heights over which one clip dissolves into the first frame of the next
 const CARD_FADE = 0.18;  // screen-heights for a card to fade in or out
@@ -20,16 +22,15 @@ const CHAPTERS = CLIPS.map((c, i) => ({ label: c.chapter, at: offsets[i] })).fil
 // The film's frames (film/encode_frames.sh). The folder is versioned because it is cached for a year.
 const FRAMES_BASE = '/media/film/v3';
 const SETS = {
-  p: { w: 608, h: 1080, ahead: 7, behind: 3, keep: 10 },   // phones held upright: the centre of the frame
+  p: { w: 608, h: 1080, ahead: 12, behind: 3, keep: 15 },  // phones held upright: the centre of the frame
   d: { w: 1280, h: 720, ahead: 8, behind: 3, keep: 11 },   // laptops, tablets, slower connections
   hd: { w: 1920, h: 1080, ahead: 6, behind: 2, keep: 8 },  // large screens on a good connection
-  // the two sharp sets (film/encode_sharp.sh), for screens with more pixels than the others carry
-  p2: { w: 1080, h: 1920, ahead: 5, behind: 2, keep: 7 },  // phones with dense screens
+  // the sharp set (film/encode_sharp.sh), for screens with more pixels than the others carry
   uhd: { w: 2560, h: 1440, ahead: 5, behind: 2, keep: 7 }, // Retina laptops, 4K monitors
 } as const;
 type SetName = keyof typeof SETS;
-// the sharp sets' folders carry their own version: they were re-encoded from the upscaled clips
-const SET_DIR: Record<SetName, string> = { p: 'p', d: 'd', hd: 'hd', p2: 'p2-v3', uhd: 'uhd-v3' };
+// the sharp set's folder carries its own version: it was re-encoded from the upscaled clips
+const SET_DIR: Record<SetName, string> = { p: 'p', d: 'd', hd: 'hd', uhd: 'uhd-v3' };
 // frames are cached for a year; the painted beat has been redrawn (the phone framing of the lab painting, then a
 // surgical mask in the vessel painting), so its frames carry a version
 const frameUrl = (set: SetName, folder: string, f: number) => `${FRAMES_BASE}/${SET_DIR[set]}/${folder}/f_${String(f + 1).padStart(3, '0')}.webp${folder === 'painted' ? '?v=3' : ''}`;
@@ -42,10 +43,24 @@ for (const n of COUNT) { START.push(FRAMES); FRAMES += n; }
 const CLIP_OF = new Uint8Array(FRAMES);
 COUNT.forEach((n, k) => CLIP_OF.fill(k, START[k], START[k] + n));
 
-const MAX_FETCH = 8;     // frames downloading at once
-const MAX_DECODE = 3;    // frames decoding at once
-const FIRST_FRAMES = 32; // before the visitor first scrolls, only every second frame of these loads
-const FIRST_FRAMES_MOBILE = 10; // on mobile before first scroll, keep prefetch light so it doesn't saturate the radio
+// The frames travel in packs (scripts/pack-film.mjs), each one download that streams in, so the wait
+// for the server happens once per pack rather than once per frame. There are three kinds: every
+// fourth frame, the ones halfway between those, and the rest. The spans match the script's.
+const KINDS = [{ id: 'a', span: 96 }, { id: 'b', span: 96 }, { id: 'c', span: 48 }];
+type Pack = { k: number; kind: number; from: number; to: number; file: string };
+const PACKS: Pack[] = [];
+COUNT.forEach((n, k) => KINDS.forEach(({ id, span }, kind) => {
+  for (let s = 0; s * span < n; s++) {
+    PACKS.push({ k, kind, from: START[k] + s * span, to: START[k] + Math.min(n, (s + 1) * span) - 1, file: `${id}${s}.bin` });
+  }
+}));
+const packUrl = (set: SetName, p: Pack) => `/media/film/packs/${set}/${(PACK_DIRS as Record<SetName, Record<string, string>>)[set][CLIPS[p.k].frames]}/${p.file}`;
+
+const MAX_FETCH = 3;     // packs downloading at once
+// Frames decoding at once. Safari answers a worker slowly but takes many at a time: ten at once decode
+// 250 frames a second there, one at a time 20. On the page itself each one holds up scrolling, so few.
+const MAX_DECODE = 10, MAX_DECODE_HERE = 3;
+const FAST = 45;         // frames a second beyond which the in-between frames go by unseen
 
 /**
  * The whole film in one pinned stage, drawn on one canvas. Scrolling moves a playhead along the
@@ -55,8 +70,9 @@ const FIRST_FRAMES_MOBILE = 10; // on mobile before first scroll, keep prefetch 
  *
  * Frames are stills rather than video because scrubbing a video depends on the browser's decoder:
  * seeks stall on Android and in Safari, and browsers cap how many videos may decode at once.
- * Frames download nearest the playhead first and coarse before fine, so a jump always has
- * something close to show; only the few around the playhead are held decoded.
+ * Frames download in packs, nearest the playhead first and coarse before fine, so a jump always
+ * has something close to show. A background worker downloads and decodes them (lib/film-source.ts),
+ * so scrolling never waits for a picture, and only the few around the playhead are held decoded.
  * It plays on every device; with reduced motion its cards fade in place rather than rise.
  */
 export function FilmStage() {
@@ -82,7 +98,7 @@ export function FilmStage() {
 
     const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     let capped = 0; // how many steps down the connection has forced: 1 no sharp set, 2 not full HD either
-    const LIGHTER: Partial<Record<SetName, SetName>> = { uhd: 'hd', hd: 'd', p2: 'p' };
+    const LIGHTER: Partial<Record<SetName, SetName>> = { uhd: 'hd', hd: 'd' };
     const pickSet = (): SetName => {
       const w = window.innerWidth, px = w * window.devicePixelRatio;
       const slow = net?.saveData || ['slow-2g', '2g', '3g'].includes(net?.effectiveType ?? '');
@@ -95,12 +111,13 @@ export function FilmStage() {
     type Frame = { img: CanvasImageSource; close: () => void };
     let set = pickSet();
     let gen = 0;                                 // bumped when the frame set changes; stale results are dropped
-    const blobs: (Blob | undefined)[] = new Array(FRAMES);
-    const state = new Uint8Array(FRAMES);        // 0 not loaded, 1 downloading, 2 downloaded, 3 given up
-    const tries = new Uint8Array(FRAMES);
+    const state = new Uint8Array(FRAMES);        // 0 not here, 2 downloaded, 3 can't be decoded
+    const packState = new Uint8Array(PACKS.length); // 0 not loaded, 1 downloading, 2 downloaded, 3 failed
+    const tries = new Uint8Array(PACKS.length);
+    const loads = new Set<number>();             // the packs downloading now
     const cache = new Map<number, Frame>();      // decoded frames around the playhead
-    const decoding = new Set<number>();
-    let inFlight = 0;
+    const decoding = new Map<number, number>();  // frames being decoded, and when each was asked for
+    let decodeTime = 0.05;                       // seconds a decoded frame takes to come back, lately
     let head = 0;        // the playhead, in frames along the whole film (fractional)
     let dir = 1;         // which way it last moved
     let clip = 0;        // the clip the playhead is in
@@ -114,26 +131,59 @@ export function FilmStage() {
     let movedAt = 0;     // when it last moved
     let snap = 1;        // 0 while moving (frames blend), 1 at rest (one crisp frame)
     let idle = true;     // the loader has been told the playhead stopped
-    let requestTime = 0.25;        // seconds a frame takes to download, lately
     const arrivals: number[] = []; // when the last second's frames arrived
 
     canvas.width = SETS[set].w; canvas.height = SETS[set].h;
     let slowSince = 0;
 
-    const decode = async (blob: Blob): Promise<Frame> => {
-      try {
-        const bmp = await createImageBitmap(blob);
-        return { img: bmp, close: () => bmp.close() };
-      } catch {
-        // browsers without createImageBitmap, or that can't use it on this image
-        const url = URL.createObjectURL(blob);
-        const img = new Image();
-        img.decoding = 'async';
-        img.src = url;
-        try { await img.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
-        return { img, close: () => URL.revokeObjectURL(url) };
+    const frameOf = (bmp: ImageBitmap): Frame => ({ img: bmp, close: () => bmp.close() });
+    // browsers without createImageBitmap, or that can't use it on this image
+    const viaImage = async (data: ArrayBuffer): Promise<Frame> => {
+      const url = URL.createObjectURL(new Blob([data], { type: 'image/webp' }));
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+      try { await img.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+      return { img, close: () => URL.revokeObjectURL(url) };
+    };
+    const arrived = (g: number, mine: number, fr: Frame | null) => {
+      if (mine !== gen) { fr?.close(); return; }
+      decodeTime = decodeTime * 0.8 + Math.min(0.6, (performance.now() - (decoding.get(g) ?? performance.now())) / 1000) * 0.2;
+      decoding.delete(g);
+      if (!fr) state[g] = 3; // its neighbours stand in for it
+      else if (!awake) { fr.close(); return; }
+      else { cache.get(g)?.close(); cache.set(g, fr); dirty = true; }
+      decodeNear();
+    };
+    const onNews = (m: FromSource) => {
+      if (m.gen !== gen) { if (m.t === 'frame') m.bmp?.close(); return; }
+      if (m.t === 'frame') {
+        if (m.bmp) arrived(m.g, m.gen, frameOf(m.bmp));
+        else if (m.data) viaImage(m.data).then((fr) => arrived(m.g, m.gen, fr), () => arrived(m.g, m.gen, null));
+        else { decoding.delete(m.g); if (state[m.g] === 2) state[m.g] = 0; }
+      } else if (m.t === 'have') {
+        const now = performance.now();
+        for (const g of m.frames) { if (state[g] === 0 && !gone(CLIP_OF[g])) state[g] = 2; arrivals.push(now); }
+        decodeNear();
+      } else if (loads.delete(m.i)) {
+        packState[m.i] = m.t === 'done' ? 2 : 3;
+        // try again shortly, a few times; a dropped connection gets a fresh start when it returns
+        const { i } = m, mine = gen;
+        if (m.t === 'failed' && ++tries[i] < 4) window.setTimeout(() => { if (mine === gen && packState[i] === 3) { packState[i] = 0; pump(); } }, 1000 * tries[i]);
+        pump();
       }
     };
+    let worker: Worker | null = null;
+    let here: ((m: ToSource) => void) | null = null;
+    // no worker, or it wouldn't start: the page does the work itself, from the top
+    const goLocal = () => {
+      worker?.terminate(); worker = null;
+      here = createSource(onNews);
+      const had = loads.size > 0;
+      restart();
+      if (had) pump();
+    };
+    const ask = (m: ToSource) => { if (here) here(m); else worker?.postMessage(m); };
 
     const releaseDecoded = () => { cache.forEach((f) => f.close()); cache.clear(); };
 
@@ -145,18 +195,23 @@ export function FilmStage() {
       const { ahead, behind, keep } = SETS[set];
       const have = (g: number) => state[g] === 2 || cache.has(g);
       const pick: number[] = [];
-      // a fast playhead passes frames quicker than they decode: then only every second or fourth is decoded
+      // a fast playhead passes frames quicker than they decode: then only every second, fourth or
+      // eighth is decoded, as many as this device keeps up with
       const moving = performance.now() - movedAt > 250 ? 0 : speed;
-      const skip = moving > 70 ? 4 : moving > 35 ? 2 : 1;
+      const most = here ? MAX_DECODE_HERE : MAX_DECODE;
+      let skip = moving > FAST ? 2 : 1;
+      while (skip < 8 && moving * decodeTime > most * skip * 0.8) skip *= 2;
+      // and it aims at where the playhead will be when the frames come back, or they'd arrive too late
+      const aim = Math.min(FRAMES - 1, Math.max(0, head + dir * Math.min(72, moving * decodeTime)));
       const scan = (from: number, step: number, n: number) => {
         for (let g = from, d = 0; n > 0 && d < 240 && g >= 0 && g < FRAMES; g += step, d++) {
           if (have(g) && (skip === 1 || (g - START[CLIP_OF[g]]) % skip === 0 || cache.has(g))) { pick.push(g); n--; }
         }
       };
-      const base = Math.floor(head);
+      const base = Math.floor(aim);
       if (dir >= 0) { scan(base + 1, 1, ahead); scan(base, -1, behind); }
       else { scan(base, -1, ahead); scan(base + 1, 1, behind); }
-      pick.sort((a, b) => Math.abs(a - head) - Math.abs(b - head));
+      pick.sort((a, b) => Math.abs(a - aim) - Math.abs(b - aim));
       // let go of frames the playhead has left behind, but never the nearest one: on a fast scroll
       // it is all there is to show until closer frames arrive
       let nearest = -1;
@@ -164,114 +219,93 @@ export function FilmStage() {
       for (const g of cache.keys()) if (g !== nearest && !pick.includes(g) && Math.abs(g - head) > keep) { cache.get(g)!.close(); cache.delete(g); }
       const want = pick.filter((g) => !cache.has(g) && !decoding.has(g));
       for (const g of want) {
-        if (decoding.size >= MAX_DECODE) break;
-        const blob = blobs[g];
-        if (!blob) continue;
-        const mine = gen;
-        decoding.add(g);
-        decode(blob).then((fr) => {
-          if (mine !== gen) { fr.close(); return; }
-          decoding.delete(g);
-          if (!awake) { fr.close(); return; }
-          cache.get(g)?.close();
-          cache.set(g, fr);
-          dirty = true;
-          decodeNear();
-        }, () => {
-          if (mine !== gen) return;
-          decoding.delete(g);
-          blobs[g] = undefined; state[g] = ++tries[g] < 4 ? 0 : 3; // a bad download: fetch it again
-          pump();
-        });
+        if (decoding.size >= most) break;
+        decoding.set(g, performance.now());
+        ask({ t: 'decode', g });
       }
     };
 
     // change frame set: everything loaded so far is dropped; the canvas keeps its picture until
     // the first frame of the new set is drawn
+    const restart = () => {
+      gen++;
+      loads.clear(); releaseDecoded(); decoding.clear(); arrivals.length = 0; slowSince = 0;
+      state.fill(0); packState.fill(0); tries.fill(0);
+      ask({ t: 'reset', gen });
+    };
     const useSet = (next: SetName) => {
       if (next === set) return;
-      gen++; set = next;
-      releaseDecoded(); decoding.clear(); inFlight = 0; arrivals.length = 0; slowSince = 0;
-      blobs.fill(undefined); state.fill(0); tries.fill(0);
+      set = next;
+      restart();
       lastKey = ''; dirty = true;
       pump();
     };
 
-    // Download frames for the clip on screen, the one behind and the two ahead. Nearest the playhead
-    // first, and every sixteenth frame before every eighth, and so on down, so a jump or a fast scroll
-    // gets an even spread across the clip at once and the gaps fill in after.
+    // Download packs for the clip on screen, the one behind and those ahead: the ones the playhead is
+    // in or about to reach first, and the coarse ones well ahead of the fine ones, so a jump or a fast
+    // scroll has an even spread of frames at once and the gaps fill in after.
+    const frugal = !!net?.saveData || ['slow-2g', '2g'].includes(net?.effectiveType ?? '');
     const pump = () => {
       if (!ctx) return;
-      const last = CLIPS.length - 1;
-      const a = START[Math.max(0, clip - 1)];
-      const end = Math.min(last, started ? clip + 2 : clip);
-      const firstFramesCap = window.innerWidth < 820 ? FIRST_FRAMES_MOBILE : FIRST_FRAMES;
-      const b = started ? START[end] + COUNT[end] - 1 : Math.min(firstFramesCap, COUNT[0]) - 1;
-      // When the playhead moves faster than frames can arrive, the ones just ahead of it would
-      // land too late to be shown. So aim ahead of it by as far as it travels during one download,
-      // and take only every second, fourth or eighth frame: as many as the connection can keep
-      // up with. The picture blends between those, and the gaps fill in when the scrolling stops.
       const now = performance.now();
       const v = now - movedAt > 250 ? 0 : speed;
       while (arrivals.length && now - arrivals[0] > 1000) arrivals.shift();
-      const rate = Math.max(arrivals.length, 4);
-      // a slow connection does better with fewer downloads at once: each one finishes sooner
-      const most = requestTime > 0.8 ? 3 : (window.innerWidth < 820 ? 4 : MAX_FETCH);
-      let stride = 1;
-      while (stride < 16 && v > rate * stride) stride *= 2;
       // a heavy set that keeps arriving too slowly while the visitor scrolls: drop to the next lighter one
-      if (LIGHTER[set] && v > 0 && inFlight >= most && arrivals.length < 14) {
+      const waiting = PACKS.some((p, i) => packState[i] === 1 && head >= p.from && head <= p.to);
+      if (LIGHTER[set] && v > 0 && waiting && arrivals.length < 14) {
         if (!slowSince) slowSince = now;
         else if (now - slowSince > 1500) { capped += set === 'hd' ? 2 : 1; useSet(LIGHTER[set]!); return; }
       } else slowSince = 0;
-      const at = Math.round(head + dir * Math.min(240, v * requestTime * 1.3));
-      while (inFlight < most) {
-        let best = -1, bestScore = Infinity;
-        for (let g = a; g <= b; g++) {
-          if (state[g] !== 0 || (!started && g % 2 === 1)) continue;
-          const d = (g - at) * dir;
-          const f = g - START[CLIP_OF[g]];
-          const end = f === COUNT[CLIP_OF[g]] - 1;
-          let s: number;
-          if (d < 0) s = -d * 2 + (v > 3 ? 300 : 0);
-          else if (stride === 1 && d <= 6) s = d / 16;
-          else if (f % 16 === 0 || end) s = d / 16; else if (f % 8 === 0) s = d / 8; else if (f % 4 === 0) s = d / 4; else if (f % 2 === 0) s = d / 2; else s = d;
-          if (stride > 1 && f % stride !== 0 && !end) s += 500;
-          if (s < bestScore) { bestScore = s; best = g; }
+
+      // frames are arriving slower than the film is being scrolled: get well ahead with every fourth
+      // frame before filling in between them
+      const starved = v > 0 && arrivals.length < v * 0.75;
+      // how soon a pack is needed; Infinity when it isn't
+      const need = (p: Pack) => {
+        if (!started) return p.k === 0 && p.from === START[0] && !(p.kind && frugal) ? p.kind : Infinity;
+        if (p.k < clip - 1 || p.k > clip + 3 - p.kind) return Infinity;
+        const off = head < p.from ? (p.from - head) * dir : head > p.to ? (p.to - head) * dir : 0; // frames ahead (+) or behind (-)
+        const d = off >= 0 ? off : -off * 2 + 60;
+        if (p.kind === 0) return d / 4;
+        if (p.kind === 1) return d / 1.5 + (starved ? 80 : 10);
+        // the last quarter of the way to every frame: only near the playhead, and only when it is
+        // slow enough for them to be seen
+        return v > FAST || starved || d > 150 || frugal ? Infinity : d + 30;
+      };
+      // downloads for a part of the film the visitor has since left make way
+      if (started) loads.forEach((i) => { const k = PACKS[i].k; if (k < clip - 1 || k > clip + 3) { loads.delete(i); packState[i] = 0; ask({ t: 'abort', i }); } });
+      while (loads.size < MAX_FETCH) {
+        let best = -1, bestNeed = Infinity;
+        for (let i = 0; i < PACKS.length; i++) {
+          if (packState[i] !== 0) continue;
+          const n = need(PACKS[i]);
+          if (n < bestNeed) { bestNeed = n; best = i; }
         }
         if (best < 0) return;
-        const g = best, mine = gen;
-        const k = CLIP_OF[g];
-        const sent = performance.now();
-        state[g] = 1; inFlight++;
-        fetch(frameUrl(set, CLIPS[k].frames, g - START[k]))
-          .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
-          .then((blob) => {
-            if (mine !== gen) return;
-            blobs[g] = blob; state[g] = 2; inFlight--;
-            const t = performance.now();
-            arrivals.push(t);
-            requestTime = requestTime * 0.7 + ((t - sent) / 1000) * 0.3;
-            decodeNear(); pump();
-          }, () => {
-            if (mine !== gen) return;
-            inFlight--;
-            // try again shortly, a few times; a dropped connection gets a fresh start when it returns
-            state[g] = 3;
-            if (++tries[g] < 4) window.setTimeout(() => { if (mine === gen && state[g] === 3) { state[g] = 0; pump(); } }, 1500 * tries[g]);
-            pump();
-          });
+        const p = PACKS[best];
+        loads.add(best); packState[best] = 1;
+        ask({ t: 'load', i: best, url: new URL(packUrl(set, p), window.location.href).href, start: START[p.k], urgent: head >= p.from && head <= p.to });
       }
     };
-    const onOnline = () => { for (let g = 0; g < FRAMES; g++) if (state[g] === 3) { state[g] = 0; tries[g] = 0; } pump(); };
+    const onOnline = () => { for (let i = 0; i < PACKS.length; i++) if (packState[i] === 3) { packState[i] = 0; tries[i] = 0; } pump(); };
 
-    // encoded frames of clips far from the playhead are let go (the browser's cache still has them)
+    // frames of clips far from the playhead are let go (the browser's cache still has their packs)
+    const gone = (k: number) => k < clip - 2 || k > clip + 4;
     const forgetFar = () => {
       for (let k = 0; k < CLIPS.length; k++) {
-        if (k >= clip - 2 && k <= clip + 3) continue;
-        for (let g = START[k]; g < START[k] + COUNT[k]; g++) if (state[g] === 2) { blobs[g] = undefined; state[g] = 0; }
+        if (!gone(k)) continue;
+        const from = START[k], to = from + COUNT[k] - 1;
+        for (let g = from; g <= to; g++) if (state[g] === 2) state[g] = 0;
+        ask({ t: 'forget', from, to });
       }
+      PACKS.forEach((p, i) => { if (gone(p.k) && packState[i] === 2) packState[i] = 0; });
     };
+
+    try {
+      worker = new Worker(new URL('../lib/film.worker.ts', import.meta.url));
+      worker.onmessage = (e: MessageEvent<FromSource>) => onNews(e.data);
+      worker.onerror = goLocal;
+    } catch { goLocal(); }
 
     const ease = (x: number) => x * x * (3 - 2 * x);
     const draw = () => {
@@ -457,6 +491,8 @@ export function FilmStage() {
 
     return () => {
       gen++;
+      ask({ t: 'reset', gen });
+      worker?.terminate();
       cancelReady();
       gsap.ticker.remove(tick);
       gsap.ticker.remove(follow);
@@ -468,7 +504,6 @@ export function FilmStage() {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
       releaseDecoded();
-      blobs.fill(undefined);
     };
   }, { scope: root });
 

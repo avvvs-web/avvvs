@@ -4,3 +4,5 @@ node_modules
 out
 next-env.d.ts
 *.tsbuildinfo
+# the film's packs, made from its frames before every build (scripts/pack-film.mjs)
+/public/media/film/packs/

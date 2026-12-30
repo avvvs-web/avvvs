@@ -202,6 +202,8 @@ html.menu-open { overflow: hidden; }
 .film-skip span { color: var(--gold-hi); }
 .film-skip:hover { background: rgba(13, 11, 9, 0.78); border-color: var(--gold-hi); }
 .film-skip:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 3px; }
+/* blurring what is behind the button has to be redone for every frame of the film: too much for a phone */
+@media (max-width: 900px), (pointer: coarse) { .film-skip { background: rgba(13, 11, 9, 0.7); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (max-width: 520px) { .film-skip { font-size: 0.88rem; padding: 11px 14px 6px 16px; } }
 .film-poster, .film-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
 .film-canvas { visibility: hidden; pointer-events: none; }

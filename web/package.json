@@ -3,7 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
+    "film": "node scripts/pack-film.mjs",
+    "predev": "npm run film",
     "dev": "next dev",
+    "prebuild": "npm run film",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit"

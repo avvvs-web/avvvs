@@ -66,6 +66,7 @@ export default function config(phase: string): NextConfig {
       return [
         { source: '/:path*', headers: securityHeaders(dev) },
         { source: '/media/film/v3/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
+        { source: '/media/film/packs/:path*', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
       ];
     },
     images: {
